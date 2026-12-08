@@ -25,8 +25,91 @@ def buscar_texto(doc, num: int, x: float, y: float):
                     return span
 
 
-def reemplazar_texto(doc, num: int, span, nuevo: str):
+# Fuentes estándar: (normal, negrita, cursiva, negrita cursiva)
+FUENTES = {
+    "sans": ("helv", "hebo", "heit", "hebi"),
+    "serif": ("tiro", "tibo", "tiit", "tibi"),
+    "mono": ("cour", "cobo", "coit", "cobi"),
+}
+
+
+# Fuentes extra del paquete pymupdf-fonts, en el mismo orden
+FUENTES.update({
+    "firago": ("figo", "figbo", "figit", "figbi"),
+    "noto": ("notos", "notosbo", "notosit", "notosbi"),
+    "ubuntu": ("ubuntu", "ubuntubo", "ubuntuit", "ubuntubi"),
+})
+
+
+def detectar_estilo(span):
+    """Devuelve (familia parecida, es negrita, es cursiva)."""
+    nombre = span["font"].lower()
+    marcas = span["flags"]
+    if marcas & 8 or "courier" in nombre or "consol" in nombre:
+        familia = "mono"
+    elif any(n in nombre for n in ("arial", "helvetica", "calibri", "verdana", "sans")):
+        familia = "sans"
+    elif marcas & 4 or any(n in nombre for n in ("times", "georgia", "cambria", "garamond")):
+        familia = "serif"
+    else:
+        familia = "sans"
+    negrita = bool(marcas & 16) or "bold" in nombre
+    cursiva = bool(marcas & 2) or "italic" in nombre or "oblique" in nombre
+    return familia, negrita, cursiva
+
+
+def elegir_fuente(span, familia=None, negrita=None, cursiva=None) -> str:
+    """Sin indicaciones, elige la fuente estándar más parecida a la original."""
+    auto = detectar_estilo(span)
+    negrita = auto[1] if negrita is None else negrita
+    cursiva = auto[2] if cursiva is None else cursiva
+    return FUENTES[familia or auto[0]][negrita + 2 * cursiva]
+
+
+def _simple(nombre: str) -> str:
+    """Normaliza el nombre: 'Liberation Serif Regular' -> 'liberationserif'."""
+    for sobra in (" ", "-", ",", "regular"):
+        nombre = nombre.lower().replace(sobra, "")
+    return nombre
+
+
+def fuente_original(doc, num: int, span, texto: str):
+    """Devuelve la fuente del PDF si está incluida y tiene todas las letras."""
+    for datos in doc[num].get_fonts(full=True):
+        xref, nombre = datos[0], datos[3].split("+")[-1]
+        if _simple(nombre) != _simple(span["font"].split("+")[-1]):
+            continue
+        buffer = doc.extract_font(xref)[3]
+        if not buffer:
+            continue
+        try:
+            fuente = pymupdf.Font(fontbuffer=buffer)
+        except Exception:
+            continue
+        if all(fuente.has_glyph(ord(letra)) for letra in texto):
+            return buffer
+
+
+def detectar_tamano(span) -> float:
+    """Tamaño original, ajustado a lo ancha que es la fuente de reemplazo."""
+    texto, tam = span["text"], span["size"]
+    if len(texto.strip()) < 4:
+        return round(tam, 1)
+    r = pymupdf.Rect(span["bbox"])
+    largo = pymupdf.get_text_length(texto, fontname=elegir_fuente(span), fontsize=tam)
+    factor = max(r.width, r.height) / largo if largo else 1
+    return round(tam * min(max(factor, 0.85), 1.15), 1)
+
+
+def reemplazar_texto(doc, num: int, span, nuevo: str, tam: float = None,
+                     familia: str = None, negrita: bool = None, cursiva: bool = None,
+                     grosor: int = 0):
     page = doc[num]
+    auto = detectar_estilo(span)
+    sin_cambios = not familia and negrita in (None, auto[1]) and cursiva in (None, auto[2])
+    # la original solo sirve si no se pidió otra letra o estilo (se lee antes de borrar)
+    original = fuente_original(doc, num, span, nuevo) if sin_cambios else None
+    tam = tam or (span["size"] if original else detectar_tamano(span))
     r = pymupdf.Rect(span["bbox"])
     margen = r.height * 0.15  # evita borrar los renglones vecinos
     page.add_redact_annot(r + (0, margen, 0, -margen), fill=False)
@@ -34,5 +117,18 @@ def reemplazar_texto(doc, num: int, span, nuevo: str):
                           graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
     c = span["color"]
     color = ((c >> 16 & 255) / 255, (c >> 8 & 255) / 255, (c & 255) / 255)
-    page.insert_text(span["origin"], nuevo, fontsize=span["size"],
-                     fontname="helv", color=color, rotate=page.rotation)
+    if original:
+        fuente = f"orig{len(original)}"
+        page.insert_font(fontname=fuente, fontbuffer=original)
+    else:
+        fuente = elegir_fuente(span, familia, negrita, cursiva)
+        if familia in ("firago", "noto", "ubuntu"):
+            codigo, fuente = fuente, "x" + fuente
+            page.insert_font(fontname=fuente,
+                             fontbuffer=pymupdf.Font(codigo).buffer)
+        elif fuente not in sum(FUENTES.values(), ()):
+            raise ValueError("Fuente desconocida")
+    page.insert_text(span["origin"], nuevo, fontsize=tam, fontname=fuente,
+                     color=color, fill=color, rotate=page.rotation,
+                     # grosor extra: además de rellenar, dibuja el contorno
+                     render_mode=2 if grosor else 0, border_width=grosor * 0.015)
