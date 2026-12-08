@@ -132,3 +132,46 @@ def reemplazar_texto(doc, num: int, span, nuevo: str, tam: float = None,
                      color=color, fill=color, rotate=page.rotation,
                      # grosor extra: además de rellenar, dibuja el contorno
                      render_mode=2 if grosor else 0, border_width=grosor * 0.015)
+
+def foto_a_pdf(datos: bytes):
+    """Convierte una foto en un PDF de una página, con ancho A4."""
+    with pymupdf.open(stream=datos) as imagen:
+        origen = pymupdf.open("pdf", imagen.convert_to_pdf())
+    r = origen[0].rect
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=595 * r.height / r.width)
+    page.show_pdf_page(page.rect, origen, 0)
+    return abrir(doc.tobytes(deflate=True))
+
+
+def colores_de_zona(doc, num: int, zona):
+    """Estima (color de fondo, color de la letra) de una zona (x0, y0, x1, y1)."""
+    pix = doc[num].get_pixmap(clip=pymupdf.Rect(zona), alpha=False)
+    puntos = [pix.pixel(x, y) for y in range(pix.height) for x in range(pix.width)]
+    puntos.sort(key=sum)
+
+    def color(p):
+        return tuple(v / 255 for v in p)
+
+    # el fondo suele ser lo más claro y la letra lo más oscuro
+    return color(puntos[int(len(puntos) * 0.75)]), color(puntos[int(len(puntos) * 0.03)])
+
+
+def tapar_y_escribir(doc, num: int, zona, texto: str, tam: float, familia="sans",
+                     negrita=False, cursiva=False, grosor=0):
+    page = doc[num]
+    fondo, tinta = colores_de_zona(doc, num, zona)
+    visible = pymupdf.Rect(zona)
+    page.add_redact_annot(visible * page.derotation_matrix, fill=fondo)
+    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS)  # borra de verdad
+    if not texto:
+        return
+    codigo = FUENTES[familia][negrita + 2 * cursiva]
+    fuente = codigo
+    if familia in ("firago", "noto", "ubuntu"):
+        fuente = "x" + codigo
+        page.insert_font(fontname=fuente, fontbuffer=pymupdf.Font(codigo).buffer)
+    base = pymupdf.Point(visible.x0, visible.y1 - visible.height * 0.22)
+    page.insert_text(base * page.derotation_matrix, texto, fontsize=tam,
+                     fontname=fuente, color=tinta, fill=tinta, rotate=page.rotation,
+                     render_mode=2 if grosor else 0, border_width=grosor * 0.015)

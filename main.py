@@ -13,7 +13,7 @@ def main(page: ft.Page):
     page.theme = ft.Theme(color_scheme_seed=AZUL)
     page.bgcolor = ft.Colors.SURFACE_CONTAINER_HIGHEST
     estado = {"doc": None, "num": 0, "historial": [], "cambios": False,
-              "nombre": "Editor PDF"}
+              "nombre": "Editor PDF", "zona": False}
 
     def avisar(mensaje):
         page.show_dialog(ft.SnackBar(ft.Text(mensaje)))
@@ -27,10 +27,17 @@ def main(page: ft.Page):
         imagen = ft.Image(src=pdf_core.pagina_a_png(doc, num), width=ancho,
                           height=rect.height * escala, fit=ft.BoxFit.FILL,
                           gapless_playback=True)
-        cuerpo.controls = [
-            ft.Text("Tocá un texto para editarlo", size=13),
-            ft.GestureDetector(content=imagen, on_tap_down=lambda e: tocar(e, escala)),
-        ]
+        if estado["zona"]:
+            hoja = selector(imagen, escala)
+            ayuda = "Arrastrá para marcar la zona"
+        else:
+            hoja = ft.GestureDetector(content=imagen,
+                                      on_tap_down=lambda e: tocar(e, escala))
+            ayuda = "Tocá un texto para editarlo"
+        # al marcar zonas se desactiva el desplazamiento para que no compita
+        cuerpo.scroll = None if estado["zona"] else ft.ScrollMode.AUTO
+        modo.content = "Volver a editar texto" if estado["zona"] else "Tapar y escribir"
+        cuerpo.controls = [modo, ft.Text(ayuda, size=13), hoja]
         titulo.value = ("• " if estado["cambios"] else "") + estado["nombre"]
         deshacer_btn.disabled = not estado["historial"]
         guardar_btn.disabled = False
@@ -39,6 +46,78 @@ def main(page: ft.Page):
         siguiente.disabled = num == len(doc) - 1
         abajo.visible = True
         page.update()
+
+    # ---------- Tapar y escribir ----------
+    def selector(imagen, escala):
+        marco = ft.Container(visible=False, border=ft.Border.all(2, ft.Colors.RED))
+        puntos = []
+
+        def empezar(e):
+            puntos[:] = [e.local_position, e.local_position]
+
+        def arrastrar(e):
+            puntos[1] = e.local_position
+            a, b = puntos
+            marco.left, marco.top = min(a.x, b.x), min(a.y, b.y)
+            marco.width, marco.height = abs(a.x - b.x), abs(a.y - b.y)
+            marco.visible = True
+            marco.update()
+
+        def soltar(e):
+            if not marco.visible or marco.width < 8 or marco.height < 8:
+                return
+            pedir_texto((marco.left / escala, marco.top / escala,
+                         (marco.left + marco.width) / escala,
+                         (marco.top + marco.height) / escala))
+
+        return ft.GestureDetector(
+            content=ft.Stack([imagen, marco], width=imagen.width, height=imagen.height),
+            on_pan_start=empezar, on_pan_update=arrastrar, on_pan_end=soltar)
+
+    def pedir_texto(zona):
+        campo = ft.TextField(label="Texto nuevo (vacío solo borra)", autofocus=True)
+        campo_tam = ft.TextField(label="Tamaño",
+                                 value=str(round((zona[3] - zona[1]) * 0.7, 1)),
+                                 keyboard_type=ft.KeyboardType.NUMBER)
+        letra = ft.Dropdown(label="Letra", value="sans", options=[
+            ft.DropdownOption(key=c, text=n) for c, n in LETRAS if c != "auto"])
+        negrita = ft.Checkbox(label="Negrita", value=False)
+        cursiva = ft.Checkbox(label="Cursiva", value=False)
+        grosor = ft.Slider(min=0, max=3, divisions=3, value=0, label="{value}")
+
+        def cancelar(e):
+            page.pop_dialog()
+            mostrar()
+
+        def aplicar(e):
+            try:
+                tam = float(campo_tam.value.replace(",", "."))
+            except ValueError:
+                tam = 0
+            if not 1 <= tam <= 200:
+                campo_tam.error = "Escribí un número entre 1 y 200"
+                page.update()
+                return
+            page.pop_dialog()
+            doc, num = estado["doc"], estado["num"]
+            estado["historial"] = estado["historial"][-19:] + [(doc.tobytes(), num)]
+            pdf_core.tapar_y_escribir(doc, num, zona, campo.value, tam, letra.value,
+                                      negrita.value, cursiva.value, int(grosor.value))
+            estado["cambios"] = True
+            mostrar()
+
+        page.show_dialog(ft.AlertDialog(
+            modal=True, title=ft.Text("Tapar y escribir"),
+            content=ft.Column(
+                [campo, campo_tam, letra, ft.Row([negrita, cursiva]),
+                 ft.Text("Grosor extra"), grosor],
+                tight=True, scroll=ft.ScrollMode.AUTO),
+            actions=[ft.TextButton("Cancelar", on_click=cancelar),
+                     ft.FilledButton("Aplicar", on_click=aplicar)]))
+
+    def cambiar_modo(e):
+        estado["zona"] = not estado["zona"]
+        mostrar()
 
     # ---------- Edición ----------
     def tocar(e, escala):
@@ -119,33 +198,47 @@ def main(page: ft.Page):
             mostrar()
             avisar("Copia guardada")
 
-    async def elegir_pdf():
-        archivos = await ft.FilePicker().pick_files(
-            file_type=ft.FilePickerFileType.CUSTOM,
-            allowed_extensions=["pdf"], with_data=True)
+    async def elegir(es_foto):
+        if es_foto:
+            archivos = await ft.FilePicker().pick_files(
+                file_type=ft.FilePickerFileType.IMAGE, with_data=True)
+        else:
+            archivos = await ft.FilePicker().pick_files(
+                file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["pdf"], with_data=True)
         if not archivos:
             return
         try:
-            doc = pdf_core.abrir(archivos[0].bytes)
+            convertir = pdf_core.foto_a_pdf if es_foto else pdf_core.abrir
+            doc = convertir(archivos[0].bytes)
         except Exception as error:
             avisar(f"No se pudo abrir: {error}")
             return
-        estado.update(doc=doc, num=0, historial=[], cambios=False,
-                      nombre=archivos[0].name)
+        nombre = archivos[0].name
+        if es_foto:
+            nombre = nombre.rsplit(".", 1)[0] + ".pdf"
+        estado.update(doc=doc, num=0, historial=[], cambios=es_foto,
+                      nombre=nombre, zona=es_foto)
         mostrar()
 
     async def abrir_pdf(e):
+        await confirmar_y_elegir(False)
+
+    async def abrir_foto(e):
+        await confirmar_y_elegir(True)
+
+    async def confirmar_y_elegir(es_foto):
         if not estado["cambios"]:
-            await elegir_pdf()
+            await elegir(es_foto)
             return
 
         async def descartar(e):
             page.pop_dialog()
-            await elegir_pdf()
+            await elegir(es_foto)
 
         page.show_dialog(ft.AlertDialog(
             title=ft.Text("Hay cambios sin guardar"),
-            content=ft.Text("Si abrís otro PDF, se pierden."),
+            content=ft.Text("Si abrís otro archivo, se pierden."),
             actions=[ft.TextButton("Cancelar", on_click=lambda e: page.pop_dialog()),
                      ft.TextButton("Descartar y abrir", on_click=descartar)]))
 
@@ -161,7 +254,9 @@ def main(page: ft.Page):
                                 icon_color=ft.Colors.WHITE, on_click=guardar_pdf)
     page.appbar = ft.AppBar(
         title=titulo, bgcolor=AZUL, color=ft.Colors.WHITE,
-        actions=[ft.IconButton(ft.Icons.FOLDER_OPEN, tooltip="Abrir PDF",
+        actions=[ft.IconButton(ft.Icons.ADD_PHOTO_ALTERNATE, tooltip="Foto a PDF",
+                               icon_color=ft.Colors.WHITE, on_click=abrir_foto),
+                 ft.IconButton(ft.Icons.FOLDER_OPEN, tooltip="Abrir PDF",
                                icon_color=ft.Colors.WHITE, on_click=abrir_pdf),
                  deshacer_btn, guardar_btn])
 
@@ -170,6 +265,10 @@ def main(page: ft.Page):
     contador = ft.Text()
     abajo = ft.Row([anterior, contador, siguiente], visible=False,
                    alignment=ft.MainAxisAlignment.CENTER)
+
+    modo = ft.OutlinedButton("Tapar y escribir", icon=ft.Icons.CROP,
+                             on_click=cambiar_modo)
+    modo.content = "Tapar y escribir"
 
     cuerpo = ft.Column(
         expand=True, scroll=ft.ScrollMode.AUTO,
@@ -180,6 +279,8 @@ def main(page: ft.Page):
             ft.Text("Editá el texto de tus PDF", size=20, weight=ft.FontWeight.BOLD),
             ft.FilledButton("Abrir PDF", icon=ft.Icons.FOLDER_OPEN, height=52,
                             width=220, on_click=abrir_pdf),
+            ft.OutlinedButton("Foto a PDF", icon=ft.Icons.ADD_PHOTO_ALTERNATE,
+                              height=52, width=220, on_click=abrir_foto),
         ])
 
     page.add(ft.SafeArea(expand=True, content=ft.Column(
