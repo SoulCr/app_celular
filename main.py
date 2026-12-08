@@ -5,7 +5,7 @@ import pdf_core
 
 def main(page: ft.Page):
     page.title = "Editor PDF"
-    estado = {"doc": None, "num": 0}
+    estado = {"doc": None, "num": 0, "historial": []}
     contador = ft.Text("Abrí un PDF para empezar")
     visor = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO,
                       horizontal_alignment=ft.CrossAxisAlignment.CENTER)
@@ -19,6 +19,7 @@ def main(page: ft.Page):
                           height=rect.height * escala, fit=ft.BoxFit.FILL)
         visor.controls = [ft.GestureDetector(
             content=imagen, on_tap_down=lambda e: tocar(e, escala))]
+        deshacer_btn.disabled = not estado["historial"]
         contador.value = f"Página {num + 1} de {len(doc)}"
         anterior.disabled = num == 0
         siguiente.disabled = num == len(doc) - 1
@@ -35,6 +36,8 @@ def main(page: ft.Page):
         def aplicar(e):
             page.pop_dialog()
             if campo.value != span["text"]:
+                # copia del documento antes de cambiarlo (máximo 20)
+                estado["historial"] = estado["historial"][-19:] + [(doc.tobytes(), num)]
                 pdf_core.reemplazar_texto(doc, num, span, campo.value)
                 mostrar()
 
@@ -42,6 +45,12 @@ def main(page: ft.Page):
             title=ft.Text("Editar texto"), content=campo,
             actions=[ft.TextButton("Cancelar", on_click=lambda e: page.pop_dialog()),
                      ft.TextButton("Aplicar", on_click=aplicar)]))
+
+    def deshacer(e):
+        if estado["historial"]:
+            datos, estado["num"] = estado["historial"].pop()
+            estado["doc"] = pdf_core.abrir(datos)
+            mostrar()
 
     async def guardar_pdf(e):
         if not estado["doc"]:
@@ -66,6 +75,7 @@ def main(page: ft.Page):
             page.show_dialog(ft.SnackBar(ft.Text(f"No se pudo abrir: {error}")))
             return
         estado["num"] = 0
+        estado["historial"] = []
         mostrar()
 
     def mover(paso):
@@ -74,6 +84,9 @@ def main(page: ft.Page):
 
     anterior = ft.IconButton(ft.Icons.CHEVRON_LEFT, disabled=True, on_click=lambda e: mover(-1))
     siguiente = ft.IconButton(ft.Icons.CHEVRON_RIGHT, disabled=True, on_click=lambda e: mover(1))
+
+    deshacer_btn = ft.Button("Deshacer", icon=ft.Icons.UNDO, disabled=True,
+                             on_click=deshacer)
 
     page.add(
         ft.SafeArea(
@@ -84,6 +97,7 @@ def main(page: ft.Page):
                 controls=[
                     ft.Button("Abrir PDF", icon=ft.Icons.FOLDER_OPEN, on_click=abrir_pdf),
                     ft.Button("Guardar copia", icon=ft.Icons.SAVE, on_click=guardar_pdf),
+                    deshacer_btn,
                     visor,
                     ft.Row([anterior, contador, siguiente],
                            alignment=ft.MainAxisAlignment.CENTER),
