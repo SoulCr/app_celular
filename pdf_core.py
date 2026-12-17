@@ -107,19 +107,51 @@ def detectar_tamano(span) -> float:
 CARPETA_FUENTES = Path(__file__).parent / "fuentes"
 
 
+_ESTILOS = {"regular": (False, False), "book": (False, False),
+            "bold": (True, False), "italic": (False, True), "oblique": (False, True),
+            "bolditalic": (True, True), "boldoblique": (True, True)}
+
+
 def fuentes_propias() -> dict:
-    """Letras que el usuario puso en la carpeta 'fuentes': {nombre: ruta}."""
+    """Letras de la carpeta 'fuentes', agrupadas por familia.
+
+    Devuelve {familia: {(negrita, cursiva): ruta}}. Los archivos se nombran
+    'Familia_Nombre-Estilo.ttf' (por ejemplo Roboto-BoldItalic.ttf). Si el
+    estilo no es Regular/Bold/Italic/BoldItalic, cuenta como una familia aparte.
+    """
+    familias = {}
     if not CARPETA_FUENTES.is_dir():
-        return {}
-    return {a.stem: a for a in sorted(CARPETA_FUENTES.iterdir())
-            if a.suffix.lower() in (".ttf", ".otf", ".ttc")}
+        return familias
+    for a in sorted(CARPETA_FUENTES.iterdir()):
+        if a.suffix.lower() not in (".ttf", ".otf", ".ttc"):
+            continue
+        nombre, _, sufijo = a.stem.rpartition("-")
+        estilo = _ESTILOS.get(sufijo.lower())
+        if nombre and estilo:
+            familia = nombre.replace("_", " ")
+        else:
+            familia, estilo = a.stem.replace("_", " ").replace("-", " "), (False, False)
+        familias.setdefault(familia, {}).setdefault(estilo, a)
+    return familias
 
 
-def comprobar_fuente(familia, texto: str):
+def elegir_variante(familia: str, negrita=False, cursiva=False):
+    """Archivo de esa familia que mejor coincide con el estilo pedido."""
+    estilos = fuentes_propias().get(familia)
+    if not estilos:
+        return None
+    for clave in ((bool(negrita), bool(cursiva)), (bool(negrita), False),
+                  (False, bool(cursiva)), (False, False)):
+        if clave in estilos:
+            return estilos[clave]
+    return next(iter(estilos.values()))
+
+
+def comprobar_fuente(familia, texto: str, negrita=False, cursiva=False):
     """Falla con un mensaje claro si la letra elegida no sirve para este texto."""
     if not (familia and familia.startswith("archivo:")):
         return
-    ruta = fuentes_propias().get(familia[8:])
+    ruta = elegir_variante(familia[8:], negrita, cursiva)
     if not ruta:
         raise ValueError("No se encontró esa letra en la carpeta 'fuentes'.")
     try:
@@ -131,8 +163,8 @@ def comprobar_fuente(familia, texto: str):
         raise ValueError("Esa letra no tiene estos caracteres: " + " ".join(faltan))
 
 
-def _insertar_propia(page, familia: str) -> str:
-    ruta = fuentes_propias()[familia[8:]]
+def _insertar_propia(page, familia: str, negrita=False, cursiva=False) -> str:
+    ruta = elegir_variante(familia[8:], negrita, cursiva)
     nombre = "p" + re.sub(r"\W", "", ruta.stem)
     page.insert_font(fontname=nombre, fontfile=str(ruta))
     return nombre
@@ -142,7 +174,7 @@ def reemplazar_texto(doc, num: int, span, nuevo: str, tam: float = None,
                      familia: str = None, negrita: bool = None, cursiva: bool = None,
                      grosor: int = 0):
     page = doc[num]
-    comprobar_fuente(familia, nuevo)  # antes de modificar nada
+    comprobar_fuente(familia, nuevo, negrita, cursiva)  # antes de modificar nada
     auto = detectar_estilo(span)
     sin_cambios = not familia and negrita in (None, auto[1]) and cursiva in (None, auto[2])
     # la original solo sirve si no se pidió otra letra o estilo (se lee antes de borrar)
@@ -159,7 +191,7 @@ def reemplazar_texto(doc, num: int, span, nuevo: str, tam: float = None,
         fuente = f"orig{len(original)}"
         page.insert_font(fontname=fuente, fontbuffer=original)
     elif familia and familia.startswith("archivo:"):
-        fuente = _insertar_propia(page, familia)
+        fuente = _insertar_propia(page, familia, negrita, cursiva)
     else:
         fuente = elegir_fuente(span, familia, negrita, cursiva)
         if familia in ("firago", "noto", "ubuntu"):
@@ -200,7 +232,7 @@ def colores_de_zona(doc, num: int, zona):
 def tapar_y_escribir(doc, num: int, zona, texto: str, tam: float, familia="sans",
                      negrita=False, cursiva=False, grosor=0):
     page = doc[num]
-    comprobar_fuente(familia, texto)  # antes de modificar nada
+    comprobar_fuente(familia, texto, negrita, cursiva)  # antes de modificar nada
     fondo, tinta = colores_de_zona(doc, num, zona)
     visible = pymupdf.Rect(zona)
     page.add_redact_annot(visible * page.derotation_matrix, fill=fondo)
@@ -208,7 +240,7 @@ def tapar_y_escribir(doc, num: int, zona, texto: str, tam: float, familia="sans"
     if not texto:
         return
     if familia.startswith("archivo:"):
-        fuente = _insertar_propia(page, familia)
+        fuente = _insertar_propia(page, familia, negrita, cursiva)
     else:
         fuente = codigo = FUENTES[familia][negrita + 2 * cursiva]
         if familia in ("firago", "noto", "ubuntu"):
