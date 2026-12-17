@@ -170,8 +170,7 @@ def main(page: ft.Page):
         if not span:
             avisar("Ahí no hay texto editable")
             return
-        original = pdf_core.fuente_original(doc, num, span, span["text"])
-        tam = round(span["size"], 1) if original else pdf_core.detectar_tamano(span)
+        uso, tam = pdf_core.plan_automatico(doc, num, span)
         _, es_negrita, es_cursiva = pdf_core.detectar_estilo(span)
 
         campo = ft.TextField(label="Texto", value=span["text"], autofocus=True)
@@ -210,7 +209,7 @@ def main(page: ft.Page):
         page.show_dialog(ft.AlertDialog(
             title=ft.Text("Editar texto"),
             content=ft.Column(
-                [ft.Text(f"Letra original: {span['font']}", size=12), campo,
+                [ft.Text(f"Letra original: {span['font']}\nAutomática usa: {uso}", size=12), campo,
                  campo_tam, letra, ft.Row([negrita, cursiva]),
                  ft.Text("Grosor extra"), grosor],
                 tight=True, scroll=ft.ScrollMode.AUTO),

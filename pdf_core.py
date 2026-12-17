@@ -93,13 +93,16 @@ def fuente_original(doc, num: int, span, texto: str):
             return buffer
 
 
-def detectar_tamano(span) -> float:
+def detectar_tamano(span, ruta=None) -> float:
     """Tamaño original, ajustado a lo ancha que es la fuente de reemplazo."""
     texto, tam = span["text"], span["size"]
     if len(texto.strip()) < 4:
         return round(tam, 1)
     r = pymupdf.Rect(span["bbox"])
-    largo = pymupdf.get_text_length(texto, fontname=elegir_fuente(span), fontsize=tam)
+    if ruta:
+        largo = pymupdf.Font(fontfile=str(ruta)).text_length(texto, fontsize=tam)
+    else:
+        largo = pymupdf.get_text_length(texto, fontname=elegir_fuente(span), fontsize=tam)
     factor = max(r.width, r.height) / largo if largo else 1
     return round(tam * min(max(factor, 0.85), 1.15), 1)
 
@@ -133,6 +136,51 @@ def fuentes_propias() -> dict:
             familia, estilo = a.stem.replace("_", " ").replace("-", " "), (False, False)
         familias.setdefault(familia, {}).setdefault(estilo, a)
     return familias
+
+
+# Letras comunes que no se pueden incluir en la app -> equivalente libre
+# (Liberation, Carlito y Caladea tienen las mismas medidas que Arial, Times New
+# Roman, Courier New, Calibri y Cambria, así que el texto ocupa el mismo lugar).
+EQUIVALENTES = [
+    ("arialnarrow", "Liberation Sans"), ("arial", "Liberation Sans"),
+    ("helvetica", "Liberation Sans"), ("calibri", "Carlito"), ("cambria", "Caladea"),
+    ("timesnewroman", "Liberation Serif"), ("times", "Liberation Serif"),
+    ("couriernew", "Liberation Mono"), ("courier", "Liberation Mono"),
+    ("consolas", "DejaVu Sans Mono"), ("lucidaconsole", "DejaVu Sans Mono"),
+    ("verdana", "DejaVu Sans"), ("tahoma", "DejaVu Sans"),
+    ("segoeui", "Open Sans"), ("trebuchet", "Open Sans"),
+    ("georgia", "PT Serif"), ("garamond", "EB Garamond"),
+    ("palatino", "Gentium Basic"), ("bookantiqua", "Gentium Basic"),
+    ("centurygothic", "Montserrat"), ("futura", "Montserrat"),
+    ("avenir", "Lato"), ("gillsans", "Lato"),
+]
+
+
+def familia_equivalente(span):
+    """Familia de la carpeta 'fuentes' que mejor reemplaza la letra del texto."""
+    propias = fuentes_propias()
+    nombre = _simple(span["font"].split("+")[-1])
+    # 1) la misma familia, si está (se prueba primero el nombre más largo)
+    for familia in sorted(propias, key=lambda f: -len(_simple(f))):
+        if _simple(familia) in nombre:
+            return familia
+    # 2) una equivalente conocida
+    for clave, familia in EQUIVALENTES:
+        if clave in nombre and familia in propias:
+            return familia
+    return None
+
+
+def plan_automatico(doc, num: int, span):
+    """Qué hará 'Automática': (descripción, tamaño) para mostrarlo antes de editar."""
+    _, negrita, cursiva = detectar_estilo(span)
+    if fuente_original(doc, num, span, span["text"]):
+        return "la letra original del PDF", round(span["size"], 1)
+    familia = familia_equivalente(span)
+    if familia:
+        ruta = elegir_variante(familia, negrita, cursiva)
+        return f"{familia} (equivalente)", detectar_tamano(span, ruta)
+    return "una estándar parecida", detectar_tamano(span)
 
 
 def elegir_variante(familia: str, negrita=False, cursiva=False):
@@ -174,12 +222,24 @@ def reemplazar_texto(doc, num: int, span, nuevo: str, tam: float = None,
                      familia: str = None, negrita: bool = None, cursiva: bool = None,
                      grosor: int = 0):
     page = doc[num]
-    comprobar_fuente(familia, nuevo, negrita, cursiva)  # antes de modificar nada
     auto = detectar_estilo(span)
-    sin_cambios = not familia and negrita in (None, auto[1]) and cursiva in (None, auto[2])
+    negrita = auto[1] if negrita is None else negrita
+    cursiva = auto[2] if cursiva is None else cursiva
+    sin_cambios = not familia and (negrita, cursiva) == (auto[1], auto[2])
     # la original solo sirve si no se pidió otra letra o estilo (se lee antes de borrar)
     original = fuente_original(doc, num, span, nuevo) if sin_cambios else None
-    tam = tam or (span["size"] if original else detectar_tamano(span))
+    if not familia and not original:  # Automática: probar con la equivalente
+        equivalente = familia_equivalente(span)
+        if equivalente:
+            try:
+                comprobar_fuente("archivo:" + equivalente, nuevo, negrita, cursiva)
+                familia = "archivo:" + equivalente
+            except ValueError:
+                pass  # le falta algún carácter: se usa una estándar
+    comprobar_fuente(familia, nuevo, negrita, cursiva)  # antes de modificar nada
+    ruta = elegir_variante(familia[8:], negrita, cursiva) if (
+        familia and familia.startswith("archivo:")) else None
+    tam = tam or (span["size"] if original else detectar_tamano(span, ruta))
     r = pymupdf.Rect(span["bbox"])
     margen = r.height * 0.15  # evita borrar los renglones vecinos
     page.add_redact_annot(r + (0, margen, 0, -margen), fill=False)
