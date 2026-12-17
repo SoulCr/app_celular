@@ -1,0 +1,101 @@
+001. Lato — Regular
+002. Lato — Medium
+003. Lato — Bold
+004. Lato — Light
+005. Open Sans — Regular
+006. Open Sans — Bold
+007. Open Sans — Italic
+008. Open Sans — Bold Italic
+009. Roboto — Regular
+010. Roboto — Bold
+011. Roboto — Italic
+012. Roboto — Bold Italic
+013. Roboto Condensed — Regular
+014. Roboto Condensed — Bold
+015. Roboto Condensed — Italic
+016. Roboto Condensed — Bold Italic
+017. Clear Sans — Regular
+018. Clear Sans — Bold
+019. Clear Sans — Italic
+020. Clear Sans — Bold Italic
+021. Comfortaa — Regular
+022. Comfortaa — Bold
+023. Comfortaa — Light
+024. Andika — Regular
+025. Andika — Bold
+026. Andika — Italic
+027. PT Sans — Regular
+028. PT Sans — Bold
+029. PT Sans — Italic
+030. PT Sans Narrow — Regular
+031. PT Sans Narrow — Bold
+032. PT Sans Caption — Regular
+033. PT Sans Caption — Bold
+034. PT Serif — Regular
+035. PT Serif — Bold
+036. PT Serif — Italic
+037. PT Serif Caption — Regular
+038. PT Serif Caption — Italic
+039. PT Mono — Regular
+040. PT Mono — Bold
+041. Carlito — Regular
+042. Carlito — Bold
+043. Carlito — Italic
+044. Caladea — Regular
+045. Caladea — Bold
+046. Caladea — Italic
+047. Arimo — Regular
+048. Arimo — Bold
+049. Arimo — Italic
+050. Tinos — Regular
+051. Tinos — Bold
+052. Tinos — Italic
+053. Cousine — Regular
+054. Cousine — Bold
+055. Cousine — Italic
+056. EB Garamond 12 — Regular
+057. EB Garamond 12 — Bold
+058. EB Garamond 12 — Italic
+059. EB Garamond 08 — Regular
+060. EB Garamond 08 — Italic
+061. DejaVu Sans — Book
+062. DejaVu Sans — Bold
+063. DejaVu Sans — Bold Oblique
+064. DejaVu Sans Condensed — Book
+065. DejaVu Sans Condensed — Bold
+066. DejaVu Sans Condensed — Bold Oblique
+067. DejaVu Serif — Book
+068. DejaVu Serif — Bold
+069. DejaVu Serif — Italic
+070. DejaVu Serif Condensed — Book
+071. DejaVu Serif Condensed — Bold
+072. DejaVu Serif Condensed — Italic
+073. DejaVu Sans Mono — Book
+074. DejaVu Sans Mono — Bold
+075. DejaVu Sans Mono — Bold Oblique
+076. Liberation Sans — Regular
+077. Liberation Sans — Bold
+078. Liberation Sans — Italic
+079. Liberation Sans Narrow — Regular
+080. Liberation Sans Narrow — Bold
+081. Liberation Sans Narrow — Italic
+082. Liberation Serif — Regular
+083. Liberation Serif — Bold
+084. Liberation Serif — Italic
+085. Liberation Mono — Regular
+086. Liberation Mono — Bold
+087. Liberation Mono — Italic
+088. FreeSans — Regular
+089. FreeSans — Bold
+090. FreeSans — Bold Oblique
+091. FreeSerif — Regular
+092. FreeSerif — Bold
+093. FreeSerif — Italic
+094. FreeMono — Regular
+095. FreeMono — Bold
+096. FreeMono — Bold Oblique
+097. Charis SIL — Regular
+098. Charis SIL — Bold
+099. Charis SIL — Italic
+100. Gentium Basic — Regular
+

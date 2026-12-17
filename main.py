@@ -8,6 +8,12 @@ LETRAS = [("auto", "Automática"), ("sans", "Helvetica"), ("serif", "Times"),
           ("ubuntu", "Ubuntu")]
 
 
+def letras(con_auto: bool):
+    """Menú de letras: las de la app más las de la carpeta 'fuentes'."""
+    propias = [(f"archivo:{n}", n) for n in pdf_core.fuentes_propias()]
+    return [x for x in LETRAS if con_auto or x[0] != "auto"] + propias
+
+
 def main(page: ft.Page):
     page.title = "Editor PDF"
     page.theme = ft.Theme(color_scheme_seed=AZUL)
@@ -41,11 +47,22 @@ def main(page: ft.Page):
         titulo.value = ("• " if estado["cambios"] else "") + estado["nombre"]
         deshacer_btn.disabled = not estado["historial"]
         guardar_btn.disabled = False
+        escanear_btn.disabled = False
         contador.value = f"Página {num + 1} de {len(doc)}"
         anterior.disabled = num == 0
         siguiente.disabled = num == len(doc) - 1
         abajo.visible = True
         page.update()
+
+    def intentar(accion) -> bool:
+        """Ejecuta la edición; si la letra no sirve, avisa y deshace el paso."""
+        try:
+            accion()
+            return True
+        except ValueError as error:
+            estado["historial"].pop()
+            avisar(str(error))
+            return False
 
     # ---------- Tapar y escribir ----------
     def selector(imagen, escala):
@@ -80,7 +97,7 @@ def main(page: ft.Page):
                                  value=str(round((zona[3] - zona[1]) * 0.7, 1)),
                                  keyboard_type=ft.KeyboardType.NUMBER)
         letra = ft.Dropdown(label="Letra", value="sans", options=[
-            ft.DropdownOption(key=c, text=n) for c, n in LETRAS if c != "auto"])
+            ft.DropdownOption(key=c, text=n) for c, n in letras(False)])
         negrita = ft.Checkbox(label="Negrita", value=False)
         cursiva = ft.Checkbox(label="Cursiva", value=False)
         grosor = ft.Slider(min=0, max=3, divisions=3, value=0, label="{value}")
@@ -101,8 +118,11 @@ def main(page: ft.Page):
             page.pop_dialog()
             doc, num = estado["doc"], estado["num"]
             estado["historial"] = estado["historial"][-19:] + [(doc.tobytes(), num)]
-            pdf_core.tapar_y_escribir(doc, num, zona, campo.value, tam, letra.value,
-                                      negrita.value, cursiva.value, int(grosor.value))
+            if not intentar(lambda: pdf_core.tapar_y_escribir(
+                    doc, num, zona, campo.value, tam, letra.value,
+                    negrita.value, cursiva.value, int(grosor.value))):
+                mostrar()
+                return
             estado["cambios"] = True
             mostrar()
 
@@ -113,6 +133,29 @@ def main(page: ft.Page):
                  ft.Text("Grosor extra"), grosor],
                 tight=True, scroll=ft.ScrollMode.AUTO),
             actions=[ft.TextButton("Cancelar", on_click=cancelar),
+                     ft.FilledButton("Aplicar", on_click=aplicar)]))
+
+    def pedir_escaneo(e):
+        filtro = ft.Dropdown(label="Filtro", value="color", options=[
+            ft.DropdownOption(key=c, text=n) for c, n in pdf_core.FILTROS.items()])
+        todas = ft.Checkbox(label="Todas las páginas", value=False)
+
+        def aplicar(e):
+            page.pop_dialog()
+            doc, num = estado["doc"], estado["num"]
+            estado["historial"] = estado["historial"][-19:] + [(doc.tobytes(), num)]
+            avisar("Procesando…")
+            pdf_core.escanear(doc, num, filtro.value, todas.value)
+            estado["cambios"] = True
+            mostrar()
+
+        page.show_dialog(ft.AlertDialog(
+            title=ft.Text("Aspecto de escaneo"),
+            content=ft.Column(
+                [ft.Text("La página se convierte en una imagen. Después ya no se "
+                         "puede editar su texto (sí podés usar Deshacer).", size=12),
+                 filtro, todas], tight=True),
+            actions=[ft.TextButton("Cancelar", on_click=lambda e: page.pop_dialog()),
                      ft.FilledButton("Aplicar", on_click=aplicar)]))
 
     def cambiar_modo(e):
@@ -135,7 +178,7 @@ def main(page: ft.Page):
         campo_tam = ft.TextField(label="Tamaño", value=str(tam),
                                  keyboard_type=ft.KeyboardType.NUMBER)
         letra = ft.Dropdown(label="Letra", value="auto", options=[
-            ft.DropdownOption(key=clave, text=nombre) for clave, nombre in LETRAS])
+            ft.DropdownOption(key=clave, text=nombre) for clave, nombre in letras(True)])
         negrita = ft.Checkbox(label="Negrita", value=es_negrita)
         cursiva = ft.Checkbox(label="Cursiva", value=es_cursiva)
         grosor = ft.Slider(min=0, max=3, divisions=3, value=0, label="{value}")
@@ -157,8 +200,10 @@ def main(page: ft.Page):
                 return
             # copia del documento antes de cambiarlo (máximo 20)
             estado["historial"] = estado["historial"][-19:] + [(doc.tobytes(), num)]
-            pdf_core.reemplazar_texto(doc, num, span, campo.value, nuevo_tam, familia,
-                                      negrita.value, cursiva.value, int(grosor.value))
+            if not intentar(lambda: pdf_core.reemplazar_texto(
+                    doc, num, span, campo.value, nuevo_tam, familia,
+                    negrita.value, cursiva.value, int(grosor.value))):
+                return
             estado["cambios"] = True
             mostrar()
 
@@ -252,13 +297,16 @@ def main(page: ft.Page):
                                  icon_color=ft.Colors.WHITE, on_click=deshacer)
     guardar_btn = ft.IconButton(ft.Icons.SAVE, tooltip="Guardar copia", disabled=True,
                                 icon_color=ft.Colors.WHITE, on_click=guardar_pdf)
+    escanear_btn = ft.IconButton(ft.Icons.DOCUMENT_SCANNER, tooltip="Aspecto de escaneo",
+                                 disabled=True, icon_color=ft.Colors.WHITE,
+                                 on_click=pedir_escaneo)
     page.appbar = ft.AppBar(
         title=titulo, bgcolor=AZUL, color=ft.Colors.WHITE,
         actions=[ft.IconButton(ft.Icons.ADD_PHOTO_ALTERNATE, tooltip="Foto a PDF",
                                icon_color=ft.Colors.WHITE, on_click=abrir_foto),
                  ft.IconButton(ft.Icons.FOLDER_OPEN, tooltip="Abrir PDF",
                                icon_color=ft.Colors.WHITE, on_click=abrir_pdf),
-                 deshacer_btn, guardar_btn])
+                 escanear_btn, deshacer_btn, guardar_btn])
 
     anterior = ft.IconButton(ft.Icons.CHEVRON_LEFT, on_click=lambda e: mover(-1))
     siguiente = ft.IconButton(ft.Icons.CHEVRON_RIGHT, on_click=lambda e: mover(1))

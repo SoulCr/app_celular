@@ -1,4 +1,7 @@
 """Lógica del PDF, separada de la interfaz."""
+import re
+from pathlib import Path
+
 import pymupdf
 
 
@@ -101,10 +104,45 @@ def detectar_tamano(span) -> float:
     return round(tam * min(max(factor, 0.85), 1.15), 1)
 
 
+CARPETA_FUENTES = Path(__file__).parent / "fuentes"
+
+
+def fuentes_propias() -> dict:
+    """Letras que el usuario puso en la carpeta 'fuentes': {nombre: ruta}."""
+    if not CARPETA_FUENTES.is_dir():
+        return {}
+    return {a.stem: a for a in sorted(CARPETA_FUENTES.iterdir())
+            if a.suffix.lower() in (".ttf", ".otf", ".ttc")}
+
+
+def comprobar_fuente(familia, texto: str):
+    """Falla con un mensaje claro si la letra elegida no sirve para este texto."""
+    if not (familia and familia.startswith("archivo:")):
+        return
+    ruta = fuentes_propias().get(familia[8:])
+    if not ruta:
+        raise ValueError("No se encontró esa letra en la carpeta 'fuentes'.")
+    try:
+        fuente = pymupdf.Font(fontfile=str(ruta))
+    except Exception:
+        raise ValueError("No se pudo leer ese archivo de letra.")
+    faltan = sorted({c for c in texto if not c.isspace() and not fuente.has_glyph(ord(c))})
+    if faltan:
+        raise ValueError("Esa letra no tiene estos caracteres: " + " ".join(faltan))
+
+
+def _insertar_propia(page, familia: str) -> str:
+    ruta = fuentes_propias()[familia[8:]]
+    nombre = "p" + re.sub(r"\W", "", ruta.stem)
+    page.insert_font(fontname=nombre, fontfile=str(ruta))
+    return nombre
+
+
 def reemplazar_texto(doc, num: int, span, nuevo: str, tam: float = None,
                      familia: str = None, negrita: bool = None, cursiva: bool = None,
                      grosor: int = 0):
     page = doc[num]
+    comprobar_fuente(familia, nuevo)  # antes de modificar nada
     auto = detectar_estilo(span)
     sin_cambios = not familia and negrita in (None, auto[1]) and cursiva in (None, auto[2])
     # la original solo sirve si no se pidió otra letra o estilo (se lee antes de borrar)
@@ -120,6 +158,8 @@ def reemplazar_texto(doc, num: int, span, nuevo: str, tam: float = None,
     if original:
         fuente = f"orig{len(original)}"
         page.insert_font(fontname=fuente, fontbuffer=original)
+    elif familia and familia.startswith("archivo:"):
+        fuente = _insertar_propia(page, familia)
     else:
         fuente = elegir_fuente(span, familia, negrita, cursiva)
         if familia in ("firago", "noto", "ubuntu"):
@@ -160,18 +200,70 @@ def colores_de_zona(doc, num: int, zona):
 def tapar_y_escribir(doc, num: int, zona, texto: str, tam: float, familia="sans",
                      negrita=False, cursiva=False, grosor=0):
     page = doc[num]
+    comprobar_fuente(familia, texto)  # antes de modificar nada
     fondo, tinta = colores_de_zona(doc, num, zona)
     visible = pymupdf.Rect(zona)
     page.add_redact_annot(visible * page.derotation_matrix, fill=fondo)
     page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS)  # borra de verdad
     if not texto:
         return
-    codigo = FUENTES[familia][negrita + 2 * cursiva]
-    fuente = codigo
-    if familia in ("firago", "noto", "ubuntu"):
-        fuente = "x" + codigo
-        page.insert_font(fontname=fuente, fontbuffer=pymupdf.Font(codigo).buffer)
+    if familia.startswith("archivo:"):
+        fuente = _insertar_propia(page, familia)
+    else:
+        fuente = codigo = FUENTES[familia][negrita + 2 * cursiva]
+        if familia in ("firago", "noto", "ubuntu"):
+            fuente = "x" + codigo
+            page.insert_font(fontname=fuente, fontbuffer=pymupdf.Font(codigo).buffer)
     base = pymupdf.Point(visible.x0, visible.y1 - visible.height * 0.22)
     page.insert_text(base * page.derotation_matrix, texto, fontsize=tam,
                      fontname=fuente, color=tinta, fill=tinta, rotate=page.rotation,
                      render_mode=2 if grosor else 0, border_width=grosor * 0.015)
+
+
+FILTROS = {"color": "Color mejorado", "gris": "Escala de grises", "bn": "Blanco y negro"}
+
+
+def _tabla(negro: int, blanco: int, umbral: bool = False) -> bytes:
+    """Tabla de 256 valores: lleva 'negro' a 0 y 'blanco' a 255."""
+    salida = bytearray(256)
+    for v in range(256):
+        x = (v - negro) / max(blanco - negro, 1)
+        x = min(max(x, 0), 1)
+        salida[v] = (255 if x > 0.62 else 0) if umbral else round(x * 255)
+    return bytes(salida)
+
+
+def _escanear_pagina(doc, num: int, filtro: str, dpi: int):
+    from collections import Counter
+
+    page = doc[num]
+    ancho, alto = page.rect.width, page.rect.height
+    pix = page.get_pixmap(dpi=dpi, alpha=False)
+    gris = pymupdf.Pixmap(pymupdf.csGRAY, pix)
+    cuenta, total = Counter(gris.samples), gris.width * gris.height
+
+    def percentil(p):
+        acumulado = 0
+        for valor in range(256):
+            acumulado += cuenta.get(valor, 0)
+            if acumulado >= total * p:
+                return valor
+        return 255
+
+    # el papel es el tono que más abunda; la tinta, lo más oscuro
+    blanco = int(max(cuenta, key=cuenta.get) * 0.93)
+    negro = min(percentil(0.005), blanco - 40)
+    base = pix if filtro == "color" else gris
+    datos = base.samples.translate(_tabla(negro, blanco, umbral=filtro == "bn"))
+    nuevo = pymupdf.Pixmap(base.colorspace, base.width, base.height, datos, False)
+    imagen = nuevo.tobytes("png" if filtro == "bn" else "jpg")
+
+    doc.new_page(num, width=ancho, height=alto)  # queda antes de la original
+    doc[num].insert_image(doc[num].rect, stream=imagen)
+    doc.delete_page(num + 1)
+
+
+def escanear(doc, num: int, filtro: str, todas: bool = False, dpi: int = 200):
+    """Convierte la página (o todas) en una imagen con aspecto de escaneo."""
+    for n in (range(len(doc)) if todas else [num]):
+        _escanear_pagina(doc, n, filtro, dpi)
